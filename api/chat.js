@@ -1,5 +1,14 @@
 // Maya (MyAI) - Groq API proxy.
 // GROQ_API_KEY mühit dəyişəni Vercel-də təyin olunmalıdır.
+// Groq retires models from time to time (e.g. the Llama 3.x chat models).
+const FALLBACK_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+
+function isModelUnavailable(status, data) {
+    const err = (data && data.error) || {};
+    const text = `${err.code || ''} ${err.type || ''} ${err.message || ''}`.toLowerCase();
+    return status === 404 || /model_not_found|model_decommissioned|does not exist|decommissioned|not supported/.test(text);
+}
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         res.status(405).json({ error: 'Method not allowed' });
@@ -18,30 +27,39 @@ export default async function handler(req, res) {
         return;
     }
 
-    try {
-        const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`,
-            },
-            body: JSON.stringify({
-                model: process.env.MAYA_MODEL || 'llama-3.3-70b-versatile',
-                messages,
-                tools: Array.isArray(tools) ? tools : undefined,
-                tool_choice: 'auto',
-                temperature: 0.2,
-                max_tokens: 700,
-            }),
-        });
+    // MAYA_MODEL (Vercel env) is tried first; if Groq reports that a model
+    // does not exist or was retired, the next fallback is used instead.
+    const models = [...new Set([process.env.MAYA_MODEL, ...FALLBACK_MODELS].filter(Boolean))];
 
-        const data = await upstream.json();
-        if (!upstream.ok) {
-            const detail = (data && data.error && data.error.message) || 'AI xidmətində xəta.';
-            res.status(upstream.status).json({ error: detail });
-            return;
+    try {
+        let lastStatus = 502, lastError = 'AI xidmətində xəta.';
+        for (const model of models) {
+            const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`,
+                },
+                body: JSON.stringify({
+                    model,
+                    messages,
+                    tools: Array.isArray(tools) ? tools : undefined,
+                    tool_choice: 'auto',
+                    temperature: 0.2,
+                    max_tokens: 700,
+                }),
+            });
+
+            const data = await upstream.json().catch(() => ({}));
+            if (upstream.ok) {
+                res.status(200).json(data);
+                return;
+            }
+            lastStatus = upstream.status;
+            lastError = (data && data.error && data.error.message) || 'AI xidmətində xəta.';
+            if (!isModelUnavailable(upstream.status, data)) break;
         }
-        res.status(200).json(data);
+        res.status(lastStatus).json({ error: lastError });
     } catch (e) {
         res.status(502).json({ error: 'AI xidmətinə qoşulmaq mümkün olmadı.' });
     }
