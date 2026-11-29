@@ -4903,11 +4903,6 @@ Status: ${r.status}`;
     document.getElementById('year').value = getDefaultYear();
     calc();
     applyParamRelevance('individual');
-    (function restoreSystem() {
-        let saved = null;
-        try { saved = localStorage.getItem('bircalc.system'); } catch (e) {}
-        if (saved === 'general' || saved === 'recruitment') selectStartOption(saved);
-    })();
     applyThemeUI();
     (function restoreLang() {
         let l = 'az';
